@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Kronoxpressive</string>
+    <string name="action_start">Başlat</string>
+    <string name="action_pause">Duraklat</string>
+    <string name="action_reset">Sıfırla</string>
+    <string name="state_running">Çalışıyor</string>
+    <string name="state_paused">Duraklatıldı</string>
+</resources>

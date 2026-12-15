@@ -2,8 +2,10 @@ package com.savsir.kronoxpressive.ui
 
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -11,6 +13,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -21,14 +25,15 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -37,6 +42,7 @@ import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.material3.toPath
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -48,6 +54,7 @@ import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -96,41 +103,53 @@ private fun StopwatchContent(
             modifier = Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
-                .padding(24.dp),
-            contentAlignment = Alignment.Center,
+                .padding(16.dp),
         ) {
             val landscape = maxWidth > maxHeight
-            // The hero button scales with the screen, but stays a comfortable thumb target.
-            val heroSize = if (landscape) {
-                min(maxHeight * 0.6f, 220.dp)
-            } else {
-                min(maxWidth * 0.6f, 240.dp)
-            }
-
-            if (landscape) {
-                Row(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(32.dp),
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Top bar: reset lives in the top-right corner, out of the way of the hero.
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = ButtonDefaults.MinHeight + 8.dp),
+                    contentAlignment = Alignment.CenterEnd,
                 ) {
-                    TimeDisplay(state = state, modifier = Modifier.weight(1f))
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        StartPauseButton(running = state.running, size = heroSize, onClick = onToggle)
-                        Spacer(Modifier.height(24.dp))
-                        ResetButton(enabled = state.canReset, onClick = onReset)
-                    }
+                    ResetButton(visible = state.canReset, onClick = onReset)
                 }
-            } else {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    TimeDisplay(state = state, modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(56.dp))
-                    StartPauseButton(running = state.running, size = heroSize, onClick = onToggle)
-                    Spacer(Modifier.height(40.dp))
-                    ResetButton(enabled = state.canReset, onClick = onReset)
+
+                if (landscape) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(top = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        TimeDisplay(state = state, modifier = Modifier.weight(1f))
+                        StartPauseButton(
+                            running = state.running,
+                            onClick = onToggle,
+                            modifier = Modifier
+                                .weight(1.2f)
+                                .fillMaxHeight(),
+                        )
+                    }
+                } else {
+                    TimeDisplay(
+                        state = state,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp),
+                    )
+                    // The hero takes whatever is left: nearly the whole screen.
+                    StartPauseButton(
+                        running = state.running,
+                        onClick = onToggle,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                    )
                 }
             }
         }
@@ -192,20 +211,32 @@ private fun formatElapsed(ms: Long) = buildAnnotatedString {
 }
 
 /**
- * The screen's single hero: a circle while paused that morphs into a slowly turning
- * 9-sided cookie while running.
+ * The screen's single hero: a big rounded rectangle filling the bottom of the screen.
+ * Its corners morph with state (soft while paused, tighter while running) and squish on
+ * press; inside, a circle morphs into a slowly turning 9-sided cookie while running.
  */
 @Composable
-private fun StartPauseButton(running: Boolean, size: Dp, onClick: () -> Unit) {
+private fun StartPauseButton(running: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val haptics = LocalHapticFeedback.current
     val motion = MaterialTheme.motionScheme
     val colors = MaterialTheme.colorScheme
 
-    val morph = remember { Morph(MaterialShapes.Circle, MaterialShapes.Cookie9Sided) }
-    val morphProgress by animateFloatAsState(
-        targetValue = if (running) 1f else 0f,
-        animationSpec = motion.slowSpatialSpec(),
-        label = "morph",
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+
+    val corner by animateDpAsState(
+        targetValue = when {
+            pressed -> 24.dp
+            running -> 40.dp
+            else -> 64.dp
+        },
+        animationSpec = motion.fastSpatialSpec(),
+        label = "corner",
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.97f else 1f,
+        animationSpec = motion.fastSpatialSpec(),
+        label = "pressScale",
     )
     val container by animateColorAsState(
         targetValue = if (running) colors.tertiary else colors.primary,
@@ -216,6 +247,87 @@ private fun StartPauseButton(running: Boolean, size: Dp, onClick: () -> Unit) {
         targetValue = if (running) colors.onTertiary else colors.onPrimary,
         animationSpec = motion.defaultEffectsSpec(),
         label = "content",
+    )
+
+    val label = stringResource(if (running) R.string.action_pause else R.string.action_start)
+
+    BoxWithConstraints(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                shape = RoundedCornerShape(corner)
+                clip = true
+            }
+            .drawBehind { drawRect(container) }
+            .clickable(
+                interactionSource = interaction,
+                indication = ripple(color = content),
+                role = Role.Button,
+                onClick = {
+                    haptics.performHapticFeedback(
+                        if (running) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn
+                    )
+                    onClick()
+                },
+            )
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        val blobSize = min(min(maxWidth, maxHeight) * 0.5f, 220.dp)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            MorphingBlob(running = running, size = blobSize, color = content.copy(alpha = 0.16f)) {
+                AnimatedContent(
+                    targetState = running,
+                    transitionSpec = {
+                        (scaleIn(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()))
+                            .togetherWith(scaleOut(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()))
+                    },
+                    label = "icon",
+                ) { isRunning ->
+                    Icon(
+                        painter = painterResource(if (isRunning) R.drawable.ic_pause else R.drawable.ic_play),
+                        contentDescription = null,
+                        tint = content,
+                        modifier = Modifier.size(blobSize * 0.45f),
+                    )
+                }
+            }
+            AnimatedContent(
+                targetState = label,
+                transitionSpec = {
+                    (slideInVertically(motion.defaultSpatialSpec()) { it } + fadeIn(motion.defaultEffectsSpec()))
+                        .togetherWith(slideOutVertically(motion.defaultSpatialSpec()) { -it } + fadeOut(motion.fastEffectsSpec()))
+                },
+                label = "label",
+            ) { text ->
+                Text(
+                    text = text,
+                    color = content,
+                    style = MaterialTheme.typography.headlineMediumEmphasized,
+                )
+            }
+        }
+    }
+}
+
+/** Circle while paused that morphs into a slowly turning 9-sided cookie while running. */
+@Composable
+private fun MorphingBlob(
+    running: Boolean,
+    size: Dp,
+    color: Color,
+    content: @Composable () -> Unit,
+) {
+    val motion = MaterialTheme.motionScheme
+    val morph = remember { Morph(MaterialShapes.Circle, MaterialShapes.Cookie9Sided) }
+    val morphProgress by animateFloatAsState(
+        targetValue = if (running) 1f else 0f,
+        animationSpec = motion.slowSpatialSpec(),
+        label = "morph",
     )
 
     // Turns while running and stays where it is when paused, so it never snaps back.
@@ -230,94 +342,57 @@ private fun StartPauseButton(running: Boolean, size: Dp, onClick: () -> Unit) {
         }
     }
 
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.9f else 1f,
-        animationSpec = motion.fastSpatialSpec(),
-        label = "pressScale",
-    )
-
-    val label = stringResource(if (running) R.string.action_pause else R.string.action_start)
     val matrix = remember { Matrix() }
-
-    Box(
-        modifier = Modifier
-            .size(size)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                role = Role.Button,
-                onClick = {
-                    haptics.performHapticFeedback(
-                        if (running) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn
-                    )
-                    onClick()
-                },
-            )
-            .semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
-    ) {
+    Box(modifier = Modifier.size(size), contentAlignment = Alignment.Center) {
         // The shape is drawn in its own layer so only it rotates, not the icon.
         Box(
             Modifier
                 .matchParentSize()
                 .graphicsLayer { rotationZ = rotation.value }
                 .drawBehind {
-                    // MaterialShapes are normalised to a 1×1 box; stretch to the button's size.
+                    // MaterialShapes are normalised to a 1×1 box; stretch to the blob's size.
                     val path = morph.toPath(morphProgress)
                     matrix.reset()
                     matrix.scale(this.size.width, this.size.height)
                     path.transform(matrix)
-                    drawPath(path, container)
+                    drawPath(path, color)
                 }
         )
-        AnimatedContent(
-            targetState = running,
-            transitionSpec = {
-                (scaleIn(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()))
-                    .togetherWith(scaleOut(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()))
-            },
-            label = "icon",
-        ) { isRunning ->
-            Icon(
-                painter = painterResource(if (isRunning) R.drawable.ic_pause else R.drawable.ic_play),
-                contentDescription = null,
-                tint = content,
-                modifier = Modifier.size(size * 0.4f),
-            )
-        }
+        content()
     }
 }
 
+/** Compact tonal button for the top-right corner; pops in only when there is something to reset. */
 @Composable
-private fun ResetButton(enabled: Boolean, onClick: () -> Unit) {
+private fun ResetButton(visible: Boolean, onClick: () -> Unit) {
     val haptics = LocalHapticFeedback.current
-    val height = ButtonDefaults.MediumContainerHeight
-    FilledTonalButton(
-        onClick = {
-            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-            onClick()
-        },
-        shapes = ButtonDefaults.shapesFor(height),
-        enabled = enabled,
-        modifier = Modifier.heightIn(min = height),
-        contentPadding = ButtonDefaults.contentPaddingFor(height),
+    val motion = MaterialTheme.motionScheme
+    val height = ButtonDefaults.MinHeight
+    AnimatedVisibility(
+        visible = visible,
+        enter = scaleIn(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+        exit = scaleOut(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
     ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_restart),
-            contentDescription = null,
-            modifier = Modifier.size(ButtonDefaults.iconSizeFor(height)),
-        )
-        Spacer(Modifier.width(ButtonDefaults.iconSpacingFor(height)))
-        Text(
-            text = stringResource(R.string.action_reset),
-            style = ButtonDefaults.textStyleFor(height),
-        )
+        FilledTonalButton(
+            onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                onClick()
+            },
+            shapes = ButtonDefaults.shapesFor(height),
+            modifier = Modifier.heightIn(min = height),
+            contentPadding = ButtonDefaults.contentPaddingFor(height),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_restart),
+                contentDescription = null,
+                modifier = Modifier.size(ButtonDefaults.iconSizeFor(height)),
+            )
+            Spacer(Modifier.width(ButtonDefaults.iconSpacingFor(height)))
+            Text(
+                text = stringResource(R.string.action_reset),
+                style = ButtonDefaults.textStyleFor(height),
+            )
+        }
     }
 }
 

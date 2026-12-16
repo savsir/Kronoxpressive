@@ -3,10 +3,13 @@ package com.savsir.kronoxpressive.ui
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Transition
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -23,20 +26,23 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
@@ -53,11 +59,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -81,6 +89,7 @@ import com.savsir.kronoxpressive.R
 import com.savsir.kronoxpressive.StopwatchState
 import com.savsir.kronoxpressive.StopwatchViewModel
 import com.savsir.kronoxpressive.ui.theme.KronoxpressiveTheme
+import kotlin.math.roundToInt
 
 @Composable
 fun StopwatchScreen(viewModel: StopwatchViewModel = viewModel()) {
@@ -106,27 +115,37 @@ private fun StopwatchContent(
                 .padding(16.dp),
         ) {
             val landscape = maxWidth > maxHeight
+            val heroHeight = maxHeight / 2
             Column(modifier = Modifier.fillMaxSize()) {
-                // Top bar: reset lives in the top-right corner, out of the way of the hero.
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = ButtonDefaults.MinHeight + 8.dp),
-                    contentAlignment = Alignment.CenterEnd,
-                ) {
-                    ResetButton(visible = state.canReset, onClick = onReset)
-                }
-
                 if (landscape) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f)
-                            .padding(top = 8.dp),
+                            .weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        TimeDisplay(state = state, modifier = Modifier.weight(1f))
+                        // Time stays centred; reset rises from the bottom edge of the column.
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clipToBounds(),
+                        ) {
+                            TimeDisplay(
+                                state = state,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .align(Alignment.Center),
+                            )
+                            ResetButton(
+                                visible = state.canReset,
+                                onClick = onReset,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .align(Alignment.BottomCenter),
+                            )
+                        }
                         StartPauseButton(
                             running = state.running,
                             onClick = onToggle,
@@ -136,19 +155,36 @@ private fun StopwatchContent(
                         )
                     }
                 } else {
-                    TimeDisplay(
-                        state = state,
+                    // Top half: the time is fixed in the middle; reset sits right on top of the
+                    // hero and rises up out of its edge (clipped, so it never covers the hero).
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 24.dp),
-                    )
-                    // The hero takes whatever is left: nearly the whole screen.
+                            .weight(1f)
+                            .clipToBounds(),
+                    ) {
+                        TimeDisplay(
+                            state = state,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .align(Alignment.Center),
+                        )
+                        ResetButton(
+                            visible = state.canReset,
+                            onClick = onReset,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .align(Alignment.BottomCenter),
+                            bottomSpacing = 16.dp,
+                        )
+                    }
+                    // Bottom half: the hero is held to exactly half the screen.
                     StartPauseButton(
                         running = state.running,
                         onClick = onToggle,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f),
+                            .height(heroHeight),
                     )
                 }
             }
@@ -362,36 +398,129 @@ private fun MorphingBlob(
     }
 }
 
-/** Compact tonal button for the top-right corner; pops in only when there is something to reset. */
+/**
+ * Full-width, medium-size red (error-role) button with a choreographed entrance:
+ *
+ * 1. a small red circle springs up out of the hero's top edge,
+ * 2. it stretches sideways from the centre into a pill that reaches both screen edges,
+ * 3. once there is room, the label fades in and the restart icon spins back into place.
+ *
+ * Leaving plays the same steps in reverse: the label goes first, the pill folds back into a
+ * circle, and the circle sinks out of sight. All spatial motion uses the theme's expressive
+ * springs; its corners also squish on press through the expressive button shapes.
+ */
 @Composable
-private fun ResetButton(visible: Boolean, onClick: () -> Unit) {
+private fun ResetButton(
+    visible: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    bottomSpacing: Dp = 0.dp,
+) {
     val haptics = LocalHapticFeedback.current
     val motion = MaterialTheme.motionScheme
-    val height = ButtonDefaults.MinHeight
+    val colors = MaterialTheme.colorScheme
+    val height = ButtonDefaults.MediumContainerHeight
     AnimatedVisibility(
         visible = visible,
-        enter = scaleIn(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
-        exit = scaleOut(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+        modifier = modifier,
+        enter = fadeIn(motion.fastEffectsSpec()),
+        exit = fadeOut(tween(durationMillis = 150, delayMillis = 200)),
     ) {
-        FilledTonalButton(
+        val shown = { state: EnterExitState -> if (state == EnterExitState.Visible) 1f else 0f }
+        val entering = { segment: Transition.Segment<EnterExitState> ->
+            segment.targetState == EnterExitState.Visible
+        }
+
+        // 0 = hidden below the edge, 1 = in place. Small, scaled-down circle while rising.
+        val rise by transition.animateFloat(
+            transitionSpec = {
+                if (entering(this)) motion.defaultSpatialSpec<Float>()
+                else tween(durationMillis = 220, delayMillis = 160)
+            },
+            label = "rise",
+        ) { shown(it) }
+        // 0 = circle, 1 = edge-to-edge pill.
+        val stretch by transition.animateFloat(
+            transitionSpec = {
+                if (entering(this)) motion.slowSpatialSpec<Float>() else motion.fastSpatialSpec()
+            },
+            label = "stretch",
+        ) { shown(it) }
+        val contentAlpha by transition.animateFloat(
+            transitionSpec = {
+                if (entering(this)) tween(durationMillis = 220, delayMillis = 140)
+                else tween(durationMillis = 90)
+            },
+            label = "contentAlpha",
+        ) { shown(it) }
+        // Spins counter-clockwise into place, like a rewind.
+        val iconTurn by transition.animateFloat(
+            transitionSpec = {
+                if (entering(this)) motion.slowSpatialSpec<Float>() else motion.fastSpatialSpec()
+            },
+            label = "iconTurn",
+        ) { if (it == EnterExitState.Visible) 0f else 240f }
+
+        Button(
             onClick = {
                 haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                 onClick()
             },
             shapes = ButtonDefaults.shapesFor(height),
-            modifier = Modifier.heightIn(min = height),
-            contentPadding = ButtonDefaults.contentPaddingFor(height),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = colors.error,
+                contentColor = colors.onError,
+            ),
+            modifier = Modifier
+                .padding(bottom = bottomSpacing)
+                .graphicsLayer {
+                    val travel = size.height + bottomSpacing.toPx()
+                    translationY = (1f - rise) * travel
+                    val s = 0.6f + 0.4f * rise
+                    scaleX = s
+                    scaleY = s
+                }
+                .layout { measurable, constraints ->
+                    // Width grows from a circle (as wide as it is tall) to the full row,
+                    // always centred. Springs may overshoot, so keep it inside the row.
+                    val full = constraints.maxWidth
+                    val circle = height.roundToPx().coerceAtMost(full)
+                    val t = stretch.coerceIn(0f, 1f)
+                    val w = (circle + (full - circle) * t).roundToInt()
+                    val placeable = measurable.measure(
+                        constraints.copy(minWidth = w, maxWidth = w)
+                    )
+                    layout(full, placeable.height) {
+                        placeable.place((full - w) / 2, 0)
+                    }
+                }
+                .heightIn(min = height),
+            contentPadding = PaddingValues(0.dp),
         ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_restart),
-                contentDescription = null,
-                modifier = Modifier.size(ButtonDefaults.iconSizeFor(height)),
-            )
-            Spacer(Modifier.width(ButtonDefaults.iconSpacingFor(height)))
-            Text(
-                text = stringResource(R.string.action_reset),
-                style = ButtonDefaults.textStyleFor(height),
-            )
+            // Laid out at its natural width and centred; the button's shape clips whatever
+            // does not fit yet while the pill is still stretching.
+            Row(
+                modifier = Modifier
+                    .wrapContentWidth(unbounded = true)
+                    .padding(ButtonDefaults.contentPaddingFor(height))
+                    .graphicsLayer { alpha = contentAlpha },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_restart),
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(ButtonDefaults.iconSizeFor(height))
+                        .graphicsLayer { rotationZ = iconTurn },
+                )
+                Spacer(Modifier.width(ButtonDefaults.iconSpacingFor(height)))
+                Text(
+                    text = stringResource(R.string.action_reset),
+                    style = ButtonDefaults.textStyleFor(height),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
     }
 }
